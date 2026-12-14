@@ -33,9 +33,11 @@ test('埋め立てのゲームパック: ゲームの ID・MOD の ID・jar の�
   assert.equal(p.clientJar, p.serverJar, 'Minecraft 本体にも同じ jar（白い光と揺れの描画のため）');
 });
 
-test('埋め立てのゲームパック: コマンドは UmetateMod の18個と同じ名前・同じ順・同じ題名で、umetate <名前> {Count} {ListenerName} の形', () => {
+test('埋め立てのゲームパック: コマンドは UmetateMod の19個と同じ名前・同じ順・同じ題名で、umetate <名前> {Count} {ListenerName} の形', () => {
   const p = pack(), keys = umetateKeys(), titles = umetateTitles();
-  assert.equal(keys.length, 18);
+  assert.equal(keys.length, 19);
+  assert.equal(keys.at(-1), 'choimofu');
+  assert.ok(!p.commands.some(c => c.key === 'gauge'), '進捗ゲージは本人が切り替える。ギフトには載せない');
   assert.deepEqual(p.commands.map(c => c.key), keys);
   assert.ok(!p.commands.some(c => c.key === 'reset'), 'reset は配信者が打つもの。ギフトには載せない');
   for (const c of p.commands) {
@@ -61,7 +63,7 @@ function packFolder(t) {
 test('埋め立てのゲームパック: アプリのゲームパックの確かめを通る（一覧の種類は UmetateMOD）', t => {
   const checked = inspectPackage(packFolder(t));
   assert.equal(checked.manifest.id, 'umetate');
-  assert.equal(checked.manifest.commands.length, 18);
+  assert.equal(checked.manifest.commands.length, 19);
   assert.ok(checked.manifest.commands.every(c => c.category === 'UmetateMOD'));
 });
 
@@ -89,7 +91,10 @@ test('埋め立てのゲームパック: 埋め立てを選んで保存すると
   for (const line of ['# TITLE: ボイドボム', '# CATEGORY: UmetateMOD', '# DISPLAY_OWNER: game', '# COUNT_MODE: aggregate']) assert.ok(voidbomb.includes(line), line);
   assert.doesNotMatch(voidbomb, /# GAME_MOD:|# DESTRUCTIVE:/, 'GameEvents の受け口は使わず、保護エリアの印も付けない');
   assert.equal(voidbomb.trim().split(/\r?\n/).at(-1), 'umetate voidbomb {Count} {ListenerName}');
-  assert.equal(fs.readdirSync(commands).filter(n => n.startsWith('game_umetate_')).length, 18);
+  assert.equal(fs.readdirSync(commands).filter(n => n.startsWith('game_umetate_')).length, 19);
+  const mini = fs.readFileSync(path.join(commands, 'game_umetate_choimofu.txt'), 'utf8');
+  assert.ok(mini.includes('# TITLE: ちょいもふ') && mini.includes('# DISPLAY_OWNER: game'));
+  assert.equal(mini.trim().split(/\r?\n/).at(-1), 'umetate choimofu {Count} {ListenerName}');
 });
 
 // 配り方（埋め立て PR2 の Task 2）：パックを作る台本は採掘と埋め立ての2つを作る。アプリは同梱の2つを見つける。

@@ -20,7 +20,8 @@ public final class UmetateTitlesTest {
             else check(UmetateTitles.title(id).equals(id), "中身の無いイベントは題名を持たない: " + id);
         }
         check(implemented == 13, "implemented の13個を照らした: " + implemented);
-        // 研究室の5つ。
+        // 研究室のコマンド。
+        check(UmetateTitles.title("choimofu").equals("ちょいもふ"), "choimofu");
         check(UmetateTitles.title("otasuke").equals("お助け"), "otasuke");
         check(UmetateTitles.title("mofumofu").equals("もふもふ"), "mofumofu");
         check(UmetateTitles.title("stamp").equals("黒曜石スタンプ"), "stamp");

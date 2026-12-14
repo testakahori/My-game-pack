@@ -2,8 +2,8 @@
   "format": 1,
   "id": "umetate",
   "modId": "stackinggame_events",
-  "serverJar": "stackinggame_events-2.6.23.jar",
-  "clientJar": "stackinggame_events-2.6.23.jar",
+  "serverJar": "stackinggame_events-2.6.25.jar",
+  "clientJar": "stackinggame_events-2.6.25.jar",
   "commands": [
     { "key": "aquatower", "title": "アクアタワー", "command": "umetate aquatower {Count} {ListenerName}" },
     { "key": "magmatower", "title": "マグマタワー", "command": "umetate magmatower {Count} {ListenerName}" },
@@ -22,6 +22,7 @@
     { "key": "mofumofu", "title": "もふもふ", "command": "umetate mofumofu {Count} {ListenerName}" },
     { "key": "stamp", "title": "黒曜石スタンプ", "command": "umetate stamp {Count} {ListenerName}" },
     { "key": "atamahuttou", "title": "頭沸騰", "command": "umetate atamahuttou {Count} {ListenerName}" },
-    { "key": "zigoku", "title": "地獄", "command": "umetate zigoku {Count} {ListenerName}" }
+    { "key": "zigoku", "title": "地獄", "command": "umetate zigoku {Count} {ListenerName}" },
+    { "key": "choimofu", "title": "ちょいもふ", "command": "umetate choimofu {Count} {ListenerName}" }
   ]
 }

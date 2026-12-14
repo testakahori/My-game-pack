@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 研究室の5つ（otasuke・mofumofu・stamp・atamahuttou・zigoku）の順番待ち（埋め立て PR1 の最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
+ * 研究室のコマンド（otasuke・mofumofu・stamp・atamahuttou・zigoku・choimofu）の順番待ち（埋め立て PR1 の最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
  * <ul>
  *   <li>名前ごとに1列。同じ名前のギフトは届いた順。回数の分だけ 1秒（20 tick）おきに起こす
  *       （黒曜石スタンプ・頭沸騰は、毎回その時のプレイヤーの位置をねらうので、追いかけるように落ちる）。</li>
@@ -68,19 +68,25 @@ public final class LabActionLanes {
     public synchronized List<Run> due(long tick, boolean blocked, boolean labIdle) {
         List<Run> runs = new ArrayList<>();
         if (blocked) return runs;
-        for (Map.Entry<String, ArrayDeque<Gift>> entry : lanes.entrySet()) {
-            Gift head = entry.getValue().peekFirst();
-            if (head == null) continue;
-            if (head.key.equals(ZIGOKU) && !labIdle) continue;
-            Long last = lastRun.get(head.key);
-            boolean spaced = last == null || tick - last >= SPACING_TICKS;
-            if (!spaced && !(head.immediate && !head.started)) continue;
-            head.started = true;
-            if (--head.left == 0) entry.getValue().pollFirst();
-            lastRun.put(head.key, tick);
-            runs.add(new Run(head));
+        // 地獄が始まると同じ tick の途中から地震中になる。ほかの列を先に消費しない。
+        if (labIdle && takeIfDue(ZIGOKU, tick, runs)) return runs;
+        for (String key : lanes.keySet()) {
+            if (!key.equals(ZIGOKU)) takeIfDue(key, tick, runs);
         }
         return runs;
+    }
+
+    private boolean takeIfDue(String key, long tick, List<Run> runs) {
+        ArrayDeque<Gift> lane = lanes.get(key);
+        if (lane == null || lane.isEmpty()) return false;
+        Gift head = lane.getFirst();
+        Long last = lastRun.get(key);
+        if (last != null && tick - last < SPACING_TICKS && !(head.immediate && !head.started)) return false;
+        head.started = true;
+        if (--head.left == 0) lane.removeFirst();
+        lastRun.put(key, tick);
+        runs.add(new Run(head));
+        return true;
     }
 
     public synchronized int pending(String key) {

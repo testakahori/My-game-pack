@@ -31,31 +31,71 @@ public final class LabVictoryService {
     private static final int CHECK_EVERY_TICKS = 5;
     private static final int[] FIREWORK_COLORS = {0xFF5555, 0xFFFF55, 0x55FF55, 0x55FFFF, 0x5555FF, 0xFF55FF, 0xFFAA00, 0xFFFFFF};
     private final LabVictoryCountdown countdown = new LabVictoryCountdown();
+    private final LabProgressBar progress = new LabProgressBar();
+    private BlockPos knownGap;
     private int wins;
 
-    /** 研究室マップの毎 tick に呼ぶ。tick は呼ぶたびに1ずつ増える数。 */
+    /** 防衛中は毎 tick 全体を確認する。建設中も埋め切った tick を取りこぼさない。 */
     public void tick(ServerLevel level, long tick, boolean allowed) {
-        if (tick % CHECK_EVERY_TICKS != 0) return;
-        boolean filled = allowed && filled(level);
-        switch (countdown.update(filled, tick)) {
+        if (!allowed) {
+            knownGap = null;
+            progress.hide();
+            if (countdown.update(false, tick) == LabVictoryCountdown.Signal.STOP) stopped(level);
+            return;
+        }
+        // 前回見つけた穴がまだあれば満杯ではない。通常の表示更新の間はその1マスだけ調べる。
+        if (tick % CHECK_EVERY_TICKS != 0 && knownGap != null && !counts(level.getBlockState(knownGap))) return;
+        Frame frame = scan(level);
+        knownGap = frame.firstGap();
+        var signal = countdown.update(frame.remaining() == 0, tick);
+        switch (signal) {
             case START, SECOND -> showSeconds(level, countdown.secondsLeft());
             case STOP -> stopped(level);
-            case WIN -> { wins++; celebrate(level); softenFall(level); clearFrame(level); }
+            case WIN -> {
+                progress.hide();
+                wins++;
+                celebrate(level);
+                softenFall(level);
+                clearFrame(level);
+                // 消去直後、次の確認を待たずに満杯になっても次のラウンドを始められるようにする。
+                countdown.update(false, tick);
+                return;
+            }
             default -> {}
         }
+        if (!countdown.counting() || tick % CHECK_EVERY_TICKS == 0 || signal != LabVictoryCountdown.Signal.NONE)
+            progress.update(level, tick, frame, countdown.secondsLeft());
     }
 
     public int wins() { return wins; }
+    void setGauge(ServerPlayer player, boolean enabled) { progress.setEnabled(player, enabled); }
+    void clearGauge() { progress.clear(); }
 
-    static boolean filled(ServerLevel level) {
+    record Frame(int filled, BlockPos firstGap) {
+        int remaining() { return LabLayout.FRAME_VOLUME - filled; }
+        BlockPos lastGap() { return remaining() == 1 ? firstGap : null; }
+    }
+
+    private static boolean counts(BlockState state) {
+        return state.is(Blocks.GOLD_BLOCK) || state.is(Blocks.DIAMOND_BLOCK);
+    }
+
+    /** 勝敗と画面表示は、同じ走査の結果を使う。 */
+    private static Frame scan(ServerLevel level) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int x = LabLayout.FRAME_MIN_X; x <= LabLayout.FRAME_MAX_X; x++)
-            for (int y = LabLayout.FRAME_MIN_Y; y <= LabLayout.FRAME_MAX_Y; y++)
-                for (int z = LabLayout.FRAME_MIN_Z; z <= LabLayout.FRAME_MAX_Z; z++) {
-                    BlockState state = level.getBlockState(pos.set(x, y, z));
-                    if (!state.is(Blocks.GOLD_BLOCK) && !state.is(Blocks.DIAMOND_BLOCK)) return false;
+        int filled = 0;
+        BlockPos gap = null;
+        for (int x = LabLayout.FRAME_MIN_X; x <= LabLayout.FRAME_MAX_X; x++) {
+            for (int z = LabLayout.FRAME_MIN_Z; z <= LabLayout.FRAME_MAX_Z; z++) {
+                var chunk = level.getChunk(x >> 4, z >> 4);
+                for (int y = LabLayout.FRAME_MIN_Y; y <= LabLayout.FRAME_MAX_Y; y++) {
+                    BlockState state = chunk.getBlockState(pos.set(x, y, z));
+                    if (counts(state)) filled++;
+                    else if (gap == null) gap = pos.immutable();
                 }
-        return true;
+            }
+        }
+        return new Frame(filled, gap);
     }
 
     private static void showSeconds(ServerLevel level, int seconds) {
@@ -69,7 +109,7 @@ public final class LabVictoryService {
     private static void stopped(ServerLevel level) {
         for (ServerPlayer player : level.players()) {
             player.connection.send(new ClientboundClearTitlesPacket(true));
-            player.displayClientMessage(Component.literal("カウントダウン中止").withStyle(ChatFormatting.RED), true);
+            player.displayClientMessage(Component.literal("防衛中断！ 埋め直して10秒キープ").withStyle(ChatFormatting.RED), true);
         }
     }
 

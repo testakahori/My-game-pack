@@ -63,7 +63,7 @@ public final class EventManager {
     /**
      * queueWhileLabBusy が true なら、研究室の復元・地震・光のあいだも WAIT を返さずに待ち行列へ入れる
      * （umetate の道。コマンドは WAIT を送り直さないので、返すとギフトが消える。2026-10-26 ユーザーの決定「待たせて、終わってから起こす」）。
-     * 待ち行列はそのあいだ止まっている（tick が blocksEvents で戻る）ので、終わってから起きる。
+     * 13種の待ち行列は地獄滞在中も受け付け、3階へ帰還してから再開する。
      */
     private Result submit(MinecraftServer server, EventRequest request, boolean queueWhileLabBusy) {
         if (!runtime.registry.contains(request.eventKey())) {
@@ -150,7 +150,9 @@ public final class EventManager {
     }
 
     public synchronized void tick(MinecraftServer server, long tick) {
-        if (runtime.lab.blocksEvents()) return;
+        // 地獄は転送が終わってもまだ別の階。未発動の回数をここで消費しない。
+        // スタンプなど、地獄でも発動する研究室のコマンドは独立した LabActionLanes で処理する。
+        if (!runtime.lab.idle()) return;
         // 1. まず現在イベントを進める。
         if (activeEvent != null) {
             try {
@@ -421,6 +423,21 @@ public final class EventManager {
      * EventLifecycleCleanup.RESET_FLUID_ONLYでイベント由来の水・溶岩だけ復元する。
      */
     public synchronized void resetRound(MinecraftServer server) {
+        stopForTransition(server);
+        waiting.clear();
+        startRetry.clear();
+        repeatsLeft.clear();
+        repeatRuns.clear();
+    }
+
+    /** 地獄への往復では、始まった1回だけを終了。次の回はほかのギフトより前に戻す。 */
+    public synchronized void changeFloor(MinecraftServer server) {
+        EventRequest interrupted = activeRequest;
+        stopForTransition(server);
+        if (interrupted != null) requeueRepeat(interrupted);
+    }
+
+    private void stopForTransition(MinecraftServer server) {
         if (activeEvent != null) {
             EventRequest resetRequest = activeRequest;
             String resetKey = activeEvent.eventKey();
@@ -436,10 +453,6 @@ public final class EventManager {
                     resetKey, resetRequest == null ? "-" : resetRequest.externalRequestId());
             clearActive();
         }
-        waiting.clear();
-        startRetry.clear();
-        repeatsLeft.clear();
-        repeatRuns.clear();
     }
 
     /** サーバー停止時のみ、メモリ内の再送台帳も破棄する。 */

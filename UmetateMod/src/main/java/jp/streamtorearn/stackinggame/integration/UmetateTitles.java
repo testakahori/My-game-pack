@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * ギフトの表示（DisplayMOD）の題名と中身（埋め立て PR1。2026-10-26）。
- * 13個は events.master.json の displayName と同じ（UmetateTitlesTest で照らす）。研究室の5つは計画で決めた題名。
+ * 13個は events.master.json の displayName と同じ（UmetateTitlesTest で照らす）。研究室のコマンドは計画で決めた題名。
  * Forge の型を使わない（scripts/test-soutenmon-contracts.cjs の javac の確かめで使う）。
  */
 public final class UmetateTitles {
@@ -28,7 +28,8 @@ public final class UmetateTitles {
             Map.entry("mofumofu", "もふもふ"),
             Map.entry("stamp", "黒曜石スタンプ"),
             Map.entry("atamahuttou", "頭沸騰"),
-            Map.entry("zigoku", "地獄"));
+            Map.entry("zigoku", "地獄"),
+            Map.entry("choimofu", "ちょいもふ"));
 
     private UmetateTitles() {}
 

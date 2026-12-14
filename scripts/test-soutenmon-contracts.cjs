@@ -7,10 +7,10 @@ const bin = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin
 const suites=[
   { name:'LabLayoutTest', files:['UmetateMod/src/main/java/jp/streamtorearn/stackinggame/lab/LabLayout.java','UmetateMod/src/contractTest/java/LabLayoutTest.java'] },
   { name:'LedgerSmokeTest', files:['UmetateMod/src/main/java/jp/streamtorearn/stackinggame/event/RequestLedger.java','UmetateMod/src/main/java/jp/streamtorearn/stackinggame/event/EventRequest.java','UmetateMod/src/contractTest/java/LedgerSmokeTest.java'] },
-  // umetate で動かす18個の名前（埋め立て PR1。2026-10-26）。events.master.json の implemented の13個と照らす。
+  // umetate で動かす19個の名前（埋め立て PR1。2026-10-26）。events.master.json の implemented の13個と照らす。
   { name:'UmetateKeysTest', files:['UmetateMod/src/main/java/jp/streamtorearn/stackinggame/command/UmetateKeys.java','UmetateMod/src/contractTest/java/UmetateKeysTest.java'],
     args:['UmetateMod/src/main/resources/event-master/events.master.json'] },
-  // 研究室の5つの順番待ち（埋め立て PR1 の最後のレビュー 重要4）。
+  // 研究室の6つの順番待ち（埋め立て PR1 の最後のレビュー 重要4）。
   { name:'LabActionLanesTest', files:['UmetateMod/src/main/java/jp/streamtorearn/stackinggame/lab/LabActionLanes.java','UmetateMod/src/contractTest/java/LabActionLanesTest.java'] },
   // 勝ちのカウントダウンの決まり（埋め立て PR1 の Task 4）。
   { name:'LabVictoryCountdownTest', files:['UmetateMod/src/main/java/jp/streamtorearn/stackinggame/lab/LabVictoryCountdown.java','UmetateMod/src/contractTest/java/LabVictoryCountdownTest.java'] },

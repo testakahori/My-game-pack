@@ -3,7 +3,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 研究室の5つの順番待ち（最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
+ * 研究室の6つの順番待ち（最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
  * 名前ごとに1列。回数の分だけ1秒（20 tick）おきに起こす。列が空のときに届いたギフトの1回目は、すぐ起こす。
  * 復元・地震・光のあいだ（blocked）は全部待つ。地獄の列は、研究室が落ち着く（labIdle）まで待つ。
  */
@@ -60,6 +60,17 @@ public final class LabActionLanesTest {
         check(lanes.pending("stamp") == 4 || lanes.pending("stamp") == 5, "大文字でも同じ列");
         lanes.clear();
         check(lanes.pending() == 0 && lanes.due(10000, false, true).isEmpty(), "clear で全部捨てる");
+        // 地震を起こす回と同時に別の列を取り出すと、実行時にはもう地震中で失敗する。
+        for (boolean first : List.of(true, false)) {
+            lanes.clear();
+            if (first) lanes.offer("zigoku", 1, "K");
+            lanes.offer("stamp", 2, "L");
+            if (!first) lanes.offer("zigoku", 1, "K");
+            check(keys(lanes.due(11000, false, true)).equals(List.of("zigoku")), "地獄開始と同じ tick にスタンプを消費しない");
+            check(lanes.due(11001, true, false).isEmpty() && lanes.pending("stamp") == 2, "転送中は2回とも残る");
+            check(keys(lanes.due(11120, false, false)).equals(List.of("stamp")), "転送が終われば1回目");
+            check(keys(lanes.due(11140, false, false)).equals(List.of("stamp")) && lanes.pending() == 0, "さらに1秒後に2回目");
+        }
         System.out.println("LabActionLanesTest OK");
     }
 }
