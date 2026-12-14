@@ -104,6 +104,19 @@ public final class LabStageService {
         }
         return true;
     }
+    public int setGauge(CommandSourceStack source, boolean enabled) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        if (enabled && (level == null || saved == null || failure != null)) {
+            source.sendFailure(Component.literal("進捗ゲージは埋め立て研究室で使えます。"));
+            return 0;
+        }
+        victory.setGauge(player, enabled);
+        source.sendSuccess(() -> Component.literal(enabled
+                ? "進捗ゲージをオンにしました。研究室で自分だけに表示します。"
+                : "進捗ゲージと最後の1マスの目印をオフにしました。"), false);
+        return 1;
+    }
+
     public int reset(CommandSourceStack source) {
         if (!ready(source)) return 0;
         try {
@@ -125,12 +138,13 @@ public final class LabStageService {
             source.sendFailure(Component.literal(p.getScoreboardName() + " のMinecraftにも UmetateMod 2.6.17以降を入れてください（揺れ・白い光の表示に必要）。")); return 0;
         }
         try {
-            holdChunks(); runtime.reset(source.getServer());
+            holdChunks();
             wardens.validate(level);
             for (ServerPlayer p : players) {
                 // 地獄での到着場所を先に確かめる。見つからなければ崩壊を開始しない。
                 landing(p.getX(), p.getZ(), LabLayout.HELL_FLOOR, LabLayout.HELL_FLOOR);
             }
+            runtime.changeFloor(source.getServer());
             for (ServerPlayer p : players) { visitors.add(p.getUUID()); saved.homes.put(p.getUUID(), home(p)); }
             saved.flush(level); phase = Phase.QUAKE; phaseTicks = 0;
             for (ServerPlayer p : players) { presentation.send(p, 1, LabLayout.QUAKE_TICKS + 20); p.displayClientMessage(Component.literal("大地震！ 研究室が崩れ始めた…"), false); }
@@ -175,7 +189,7 @@ public final class LabStageService {
                 timer.setName(Component.literal("地獄 残り " + LabLayout.countdown(deadline, now)));
                 timer.setProgress(LabLayout.remainingSeconds(deadline, now) / 300f);
                 forOnline(server, timer::addPlayer);
-                if (now >= deadline) { runtime.reset(server); startFlash(Phase.UP_FLASH, server); }
+                if (now >= deadline) { runtime.changeFloor(server); startFlash(Phase.UP_FLASH, server); }
             } else if (phase == Phase.UP_FLASH && ++phaseTicks >= 20) {
                 wardens.finish();
                 // 帰還では復元しない。床下の岩盤まで含めて安全な足場を探す。
@@ -281,13 +295,15 @@ public final class LabStageService {
         wardens.finish();
         failure = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         StackingGameMod.LOGGER.error("研究室MAPの処理を停止しました。帰還情報は保存されています。", e);
+        victory.clearGauge();
         timer.removeAllPlayers(); releaseChunks();
     }
     public void stopping() {
+        victory.clearGauge();
         wardens.finish();
         if (saved != null) saved.flush(level);
         timer.removeAllPlayers(); releaseChunks();
     }
-    public void logout(ServerPlayer p) { timer.removePlayer(p); recoveryFlash.remove(p.getUUID()); }
+    public void logout(ServerPlayer p) { victory.setGauge(p, false); timer.removePlayer(p); recoveryFlash.remove(p.getUUID()); }
     public void entityJoined(net.minecraft.world.entity.Entity entity) { wardens.joined(entity); }
 }

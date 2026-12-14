@@ -26,13 +26,17 @@ public final class UmetateCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, StackingRuntime runtime) {
         var root = Commands.literal("umetate").requires(source -> source.hasPermission(2));
-        // reset は配信者が打つもの。回数を取らず、ギフトには載せない。受け付けたら、研究室の5つの順番待ちも捨てる。
+        // 配信者本人が必要なときだけ使う。ギフト用の一覧には含めない。
+        root.then(Commands.literal("gauge")
+                .then(Commands.literal("on").executes(ctx -> runtime.lab.setGauge(ctx.getSource(), true)))
+                .then(Commands.literal("off").executes(ctx -> runtime.lab.setGauge(ctx.getSource(), false))));
+        // reset は配信者が打つもの。回数を取らず、ギフトには載せない。受け付けたら、研究室のコマンドの順番待ちも捨てる。
         root.then(Commands.literal("reset").executes(ctx -> {
             int result = runtime.lab.reset(ctx.getSource());
             if (result > 0) runtime.labLanes.clear();
             return result;
         }));
-        // 研究室の5つを先に登録する（同じ名前のイベントができても、研究室の5つが勝つ）。
+        // 研究室のコマンドを先に登録する（同じ名前のイベントができても、研究室のコマンドが勝つ）。
         for (String key : UmetateKeys.LAB) root.then(counted(key, (source, count, listener) -> labGift(source, runtime, key, count, listener)));
         for (String key : UmetateKeys.EVENTS) {
             if (UmetateKeys.isLab(key) || !runtime.registry.contains(key)) continue;
@@ -52,7 +56,7 @@ public final class UmetateCommand {
     }
 
     /**
-     * 研究室の5つは、順番待ち（LabActionLanes）に並べる。列が空なら1回目はすぐ、呼んだ人の source で起こす（断りのことばもその人に届く）。
+     * 研究室のコマンドは、順番待ち（LabActionLanes）に並べる。列が空なら1回目はすぐ、呼んだ人の source で起こす（断りのことばもその人に届く）。
      * 残りは1秒おきに、StackingRuntime の tick から起こす（黒曜石スタンプ・頭沸騰は、毎回その時のプレイヤーの位置をねらう）。
      * 地獄は、いまの地獄が終わってから。復元・地震・光のあいだは待つ（最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
      */
@@ -85,7 +89,8 @@ public final class UmetateCommand {
     private static int runLab(CommandSourceStack source, StackingRuntime runtime, String key) throws CommandSyntaxException {
         return switch (key) {
             case "otasuke" -> otasuke(source);
-            case "mofumofu" -> MofumofuCommand.execute(source);
+            case "mofumofu" -> MofumofuCommand.execute(source, false);
+            case "choimofu" -> MofumofuCommand.execute(source, true);
             case "stamp" -> {
                 var player = PlayerCommandTarget.resolve(source);
                 yield player == null ? 0 : runtime.stamps.start(source, player);

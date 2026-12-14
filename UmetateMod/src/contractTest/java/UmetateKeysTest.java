@@ -7,18 +7,18 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** umetate で動かす18個の名前（そうてんもんさんの13個と研究室の5つ）。args[0] は events.master.json。 */
+/** umetate で動かす19個の名前（そうてんもんさんの13個と研究室の6つ）。args[0] は events.master.json。 */
 public final class UmetateKeysTest {
     private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
     public static void main(String[] args) throws Exception {
         check(UmetateKeys.EVENTS.size() == 13, "そうてんもんさんのイベントは13個");
-        check(UmetateKeys.LAB.equals(java.util.List.of("otasuke", "mofumofu", "stamp", "atamahuttou", "zigoku")), "研究室の5つ（この順）");
+        check(UmetateKeys.LAB.equals(java.util.List.of("otasuke", "mofumofu", "stamp", "atamahuttou", "zigoku", "choimofu")), "研究室の6つ（この順）");
         Set<String> all = new HashSet<>(UmetateKeys.EVENTS);
         for (String key : UmetateKeys.LAB) check(all.add(key), "名前がぶつかった: " + key);
         check(!all.contains("reset"), "reset はギフトに載せない");
         check(UmetateKeys.isEvent("NETHER_ARMY") && UmetateKeys.isEvent("voidbomb"), "大文字小文字を区別しない");
         check(!UmetateKeys.isEvent("gift_spawn_zombie"), "中身の無いイベントは登録しない");
-        check(UmetateKeys.isLab("Zigoku") && !UmetateKeys.isLab("reset") && !UmetateKeys.isLab("nether_army"), "研究室の5つだけ");
+        check(UmetateKeys.isLab("Zigoku") && !UmetateKeys.isLab("reset") && !UmetateKeys.isLab("nether_army"), "研究室の6つだけ");
         check(!UmetateKeys.isEvent(null) && !UmetateKeys.isLab(null), "null は名前でない");
         check(UmetateKeys.MAX_COUNT == 100000, "回数は採掘と同じく 100000 まで");
 

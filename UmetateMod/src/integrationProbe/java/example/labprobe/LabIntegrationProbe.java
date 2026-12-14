@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import jp.streamtorearn.stackinggame.StackingGameMod;
 import jp.streamtorearn.stackinggame.core.StackingRuntime;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -38,12 +39,20 @@ public final class LabIntegrationProbe {
         Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(target);
     }
     private record Snapshot(List<BlockState> states, Map<Integer, CompoundTag> tags) {}
+    private ClientboundLevelParticlesPacket lastLight;
+    private final Set<UUID> lightRecipients = new HashSet<>();
     private ServerPlayer player(ServerLevel level, String name) {
         ServerPlayer p = new ServerPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), name));
         // FakePlayerはteleport自体が空実装なので、通常の転送処理を通し送信部分だけを受け止める。
         p.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(level.getServer(),
                 new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), p) {
-            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {
+                if (packet instanceof ClientboundLevelParticlesPacket light
+                        && light.getParticle() == net.minecraft.core.particles.ParticleTypes.END_ROD) {
+                    lastLight = light;
+                    lightRecipients.add(p.getUUID());
+                }
+            }
             @Override public void send(net.minecraft.network.protocol.Packet<?> packet, net.minecraft.network.PacketSendListener listener) {}
         };
         return p;
@@ -77,7 +86,7 @@ public final class LabIntegrationProbe {
     @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
     public void started(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
-        try { run(server); Files.writeString(Path.of("lab-probe-result.txt"), "PASS: clone, air, block entities, 2F/1F preservation, quake, flashes, 3 wardens and cleanup, 5-minute timer, no automatic restore, reconnect, restart recovery\n"); }
+        try { run(server); Files.writeString(Path.of("lab-probe-result.txt"), "PASS: progress, one-tick gap, retained gifts across transfers, clone, air, block entities, 2F/1F preservation, quake, flashes, 3 wardens and cleanup, 5-minute timer, no automatic restore, reconnect, restart recovery\n"); }
         catch (Throwable e) {
             StackingGameMod.LOGGER.error("LAB_PROBE_FAILED", e);
             try { Files.writeString(Path.of("lab-probe-result.txt"), "FAIL: " + e); } catch (Exception ignored) {}
@@ -174,7 +183,15 @@ public final class LabIntegrationProbe {
         check(server.getPlayerList().getPlayer(first.getUUID()) == first, "オンライン登録");
         Warden unrelated = EntityType.WARDEN.create(level);
         unrelated.setPos(-24.5, -35, -24.5); unrelated.setNoAi(true); level.addFreshEntity(unrelated);
-        // 回数付き（埋め立て PR1）。2回目は「実行中」で断られ、断った分はまとめて1行だけ知らせる。
+        // 地獄への往復は手動リセットではない。開始済みの1回だけを止め、未発動分を順番どおり残す。
+        var a = jp.streamtorearn.stackinggame.event.EventRequest.local("voidbomb", first.getUUID(), "A", List.of(), 0, true);
+        var b = jp.streamtorearn.stackinggame.event.EventRequest.local("voidbomb", first.getUUID(), "B", List.of(), 0, true);
+        var display = jp.douma.displaymod.api.DisplayApi.CALLS;
+        display.clear();
+        check(runtime.events.submit(server, a, 3).accepted() && runtime.events.submit(server, b, 1).accepted(), "地震前に3回＋1回を受け付ける");
+        runtime.events.tick(server, 1);
+        check(runtime.events.activeRepeatsLeft() == 2 && runtime.events.waitingCount() == 1, "1回目が開始");
+        // 2回目の地獄は順番待ちになる。
         List<String> zigokuMessages = new ArrayList<>();
         net.minecraft.commands.CommandSource recorder = new net.minecraft.commands.CommandSource() {
             @Override public void sendSystemMessage(net.minecraft.network.chat.Component message) { zigokuMessages.add(message.getString()); }
@@ -188,6 +205,7 @@ public final class LabIntegrationProbe {
                 && zigokuMessages.stream().noneMatch(m -> m.contains("実行中です")), "2回目は順番待ちだと1行で知らせる: " + zigokuMessages);
         check(runtime.labLanes.pending("zigoku") == 1, "2回目の地獄は順番待ち");
         check(lab.zigoku(server.createCommandSourceStack()) == 0, "二重地獄は拒否");
+        check(runtime.events.waitingCount() == 2, "地震で未発動の2回と後続の1回を失わない");
         for (int i = 0; i < 119; i++) lab.tick(server);
         check(first.getY() > 0 && effects.contains(2), "白い光が始まってから転送する");
         check(eventWardens(level).isEmpty(), "転送前には召喚しない");
@@ -211,7 +229,10 @@ public final class LabIntegrationProbe {
         check((long) field(lab, "deadline") == now.get() + 300000, "1階到着から実時間5分");
         // 地獄のあいだは、枠が金で埋まっていても勝ちのカウントダウンをしない（埋め立て PR1 の Task 4）。
         fillFrame(level, (x, y, z) -> Blocks.GOLD_BLOCK.defaultBlockState());
-        for (int i = 0; i < 260; i++) lab.tick(server);
+        // 地獄でも本番と同じく、研究室と待ち行列を両方進める。待機分は3階への帰還まで使わない。
+        for (int i = 0; i < 260; i++) runtime.tick(server, 2L + i);
+        check(runtime.events.waitingCount() == 2 && runtime.events.activeKey().equals("-") && display.size() == 1,
+                "地獄の滞在中にAの残りとBを消費しない");
         check(victoryWins(lab) == 0 && frameCount(level, Blocks.GOLD_BLOCK) == LabLayout.FRAME_VOLUME, "地獄のあいだは勝ちにしない");
         fillFrame(level, (x, y, z) -> Blocks.AIR.defaultBlockState());
         connect(server, second, false); lab.logout(second);
@@ -222,7 +243,11 @@ public final class LabIntegrationProbe {
         // 帰還地点の床を岩盤まで抜き、穴があっても着地できるか確かめる。
         for (BlockPos pos : BlockPos.betweenClosed(-2, 43, -15, 2, 48, -10)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 18);
         Snapshot damaged = snapshot(level, 42);
+        // 帰還直前にも1回届く。転送中は実行せず、帰還後に残りをすべて起こす。
+        check(server.getCommands().getDispatcher().execute("umetate voidbomb 1 C", server.createCommandSourceStack()) == 1, "帰還直前のギフト");
         now.incrementAndGet(); lab.tick(server);
+        runtime.events.tick(server, 262);
+        check(runtime.events.waitingCount() == 3 && runtime.events.activeKey().equals("-"), "帰還の光の間も3件を保持");
         check(first.getY() < 0 && timer.getName().getString().contains("0:00"), "0秒で帰還の光");
         for (int i = 0; i < 20; i++) lab.tick(server);
         check(first.getY() >= 43 && first.getY() < 44, "床下の岩盤に帰還");
@@ -230,6 +255,14 @@ public final class LabIntegrationProbe {
         check(unrelated.isAlive(), "無関係のウォーデンはキルしない");
         check(snapshot(level, 42).equals(damaged), "帰還時も修復しない");
         check(timer.getPlayers().isEmpty(), "タイマーを片付ける");
+        var resumed = runEvents(runtime, server, first, new long[]{263}, 0);
+        check(resumed.size() == 4 && resumed.get(0).equals(a.externalRequestId() + "|1")
+                && resumed.get(1).equals(a.externalRequestId() + "|0") && resumed.get(2).equals(b.externalRequestId() + "|0")
+                && resumed.get(3).endsWith("|0") && runtime.events.waitingCount() == 0,
+                "地獄の往復後は残り4回を順番どおり実行: " + resumed);
+        check(display.stream().map(row -> row.get("listenerName")).toList().equals(List.of("A", "B", "C"))
+                && display.stream().map(row -> row.get("count")).toList().equals(List.of(3, 1, 1)),
+                "表示はA×3、B×1、C×1が各1回だけ: " + display);
         connect(server, second, true);
         for (int i = 0; i < 21; i++) lab.tick(server);
         check(second.getY() >= 43, "期限後の再参加でも帰還");
@@ -318,7 +351,7 @@ public final class LabIntegrationProbe {
         connect(server, player, false);
     }
 
-    // umetate <名前> [回数] [送った人]（埋め立て PR1）。18個の登録・回数の範囲。そうてんもんさんのイベントは待ち行列を1つしか使わず、
+    // umetate <名前> [回数] [送った人]（埋め立て PR1）。19個の登録・回数の範囲。そうてんもんさんのイベントは待ち行列を1つしか使わず、
     // 回数の分だけ続けて起き、あとのギフトはそのあと。/umetate reset と stackgame cancel は残りの回数ごと止める。
     // 回数の確かめには、すぐ終わる voidbomb（約2秒）を使う。
     private void checkUmetateCommands(MinecraftServer server, StackingRuntime runtime) throws Exception {
@@ -405,7 +438,7 @@ public final class LabIntegrationProbe {
                 "研究室マップのアリーナは枠の内側（Y 49〜64）: " + runtime.arena.summary());
     }
 
-    // 研究室の5つの順番待ち（最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
+    // 研究室の6つの順番待ち（最後のレビュー 重要4。2026-10-26 ユーザーの決定）。
     // 頭沸騰を2回：1回目はすぐ、2回目は1秒後に、その時のプレイヤーの位置に出る（追いかける）。表示はギフトごとに1回。
     // 復元中に届いたお助けは、待って、終わってから起きる。
     private void checkLabActionLanes(MinecraftServer server, StackingRuntime runtime) throws Exception {
@@ -457,27 +490,88 @@ public final class LabIntegrationProbe {
         var lab = runtime.lab;
         var dispatcher = server.getCommands().getDispatcher();
         int winsBefore = victoryWins(lab);
-        // 1. 金とダイヤを混ぜて埋めると、10秒あまりで勝ち、枠が空になり、花火が上がる。
+        // 5 tick ごとの確認の間に1 tick だけ欠け、すぐ直した場合も10秒の守り直し。
+        fillFrame(level, (x, y, z) -> Blocks.GOLD_BLOCK.defaultBlockState());
+        for (int i = 0; i < 20; i++) lab.tick(server);
+        while ((long) field(lab, "victoryTicks") % 5 != 0) lab.tick(server);
+        var counter = (LabVictoryCountdown) field(field(lab, "victory"), "countdown");
+        check(counter.counting(), "金で満杯ならカウント中");
+        ServerPlayer viewer = player(level, "GapProbe");
+        viewer.setPos(.5, 65, .5);
+        connect(server, viewer, true);
+        var playerSource = viewer.createCommandSourceStack().withPermission(2);
+        var bar = (ServerBossEvent) field(field(field(lab, "victory"), "progress"), "bar");
+        BlockPos gap = new BlockPos(-4, 52, 2);
+        level.setBlock(gap, Blocks.AIR.defaultBlockState(), 18);
+        lastLight = null;
+        for (int i = 0; i < 10; i++) lab.tick(server);
+        check(bar.getPlayers().isEmpty() && lastLight == null && !counter.counting(), "初期状態はバーも光もオフ、勝敗の判定は有効");
+        check(dispatcher.execute("umetate gauge on", playerSource) == 1, "本人が表示を選べる");
+        ServerPlayer other = player(level, "OtherProbe");
+        other.setPos(1.5, 65, .5);
+        connect(server, other, true);
+        level.setBlock(gap, Blocks.GOLD_BLOCK.defaultBlockState(), 18);
+        for (int i = 0; i < 10; i++) lab.tick(server);
+        check(counter.counting() && bar.getPlayers().size() == 1 && bar.getPlayers().contains(viewer), "オンにした人だけにゲージを出す");
+        lightRecipients.clear();
+        level.setBlock(gap, Blocks.WHITE_WOOL.defaultBlockState(), 18);
+        lab.tick(server);
+        check(!counter.counting(), "判定の合間の1 tick の羊毛でも中止");
+        check(lightRecipients.equals(Set.of(viewer.getUUID())), "オンにした人だけに目印を送る");
+        check(bar.getName().getString().equals("あと 1 マス  |  4段目  X-4 Z2")
+                && bar.getColor() == net.minecraft.world.BossEvent.BossBarColor.RED, "最後の穴の位置と中断を表示");
+        check(bar.getPlayers().contains(viewer) && lastLight != null && lastLight.getX() == -3.5
+                && lastLight.getZ() == 2.5 && lastLight.getY() > LabLayout.FRAME_MAX_Y, "隠れた穴の真上に光を送信");
+        lastLight = null;
+        level.setBlock(gap, Blocks.GOLD_BLOCK.defaultBlockState(), 18);
+        lab.tick(server);
+        check(counter.counting() && counter.secondsLeft() == 10, "1 tick の穴を埋め直した同じ tick に10秒から再開");
+        check(bar.getProgress() == 1f && bar.getName().getString().contains("あと 10 秒")
+                && bar.getColor() == net.minecraft.world.BossEvent.BossBarColor.YELLOW, "防衛中は残り時間");
+        check(lastLight == null, "埋め直したら目印を送らない");
+        check(dispatcher.execute("umetate gauge off", playerSource) == 1 && bar.getPlayers().isEmpty(), "オフで直ちに非表示");
+        level.setBlock(gap, Blocks.AIR.defaultBlockState(), 18);
+        for (int i = 0; i < 10; i++) lab.tick(server);
+        check(bar.getPlayers().isEmpty() && lastLight == null && !counter.counting(), "オフ後も判定だけ続く");
+        connect(server, viewer, false);
+        lab.logout(viewer);
+        connect(server, other, false);
+        lab.logout(other);
+        // 1. 金とダイヤを混ぜて埋めると、10秒で勝ち、枠が空になり、花火が上がる。
         int rocketsBefore = rockets(level);
         fillFrame(level, (x, y, z) -> (x + y + z) % 2 == 0 ? Blocks.GOLD_BLOCK.defaultBlockState() : Blocks.DIAMOND_BLOCK.defaultBlockState());
         // 枠の上に立っている配信者（最後の段を置いたところ）と、枠の上に積まれた砂（最後のレビュー 重要3・軽い9）。
         ServerPlayer standing = player(level, "TopProbe");
         standing.setPos(.5, LabLayout.FRAME_MAX_Y + 1, .5); connect(server, standing, true);
+        var standingSource = standing.createCommandSourceStack().withPermission(2);
+        check(dispatcher.execute("umetate gauge on", standingSource) == 1, "防衛ゲージを選択");
         BlockPos sand = new BlockPos(3, LabLayout.FRAME_MAX_Y + 1, 3);
         level.setBlock(sand, Blocks.SAND.defaultBlockState(), 18);
         // 置いたときに入る「落ちる予定」は消しておく（下が空いたことを知らされて、改めて入るかを見る）。
         level.getBlockTicks().clearArea(new net.minecraft.world.level.levelgen.structure.BoundingBox(sand));
         check(!level.getBlockTicks().hasScheduledTick(sand, Blocks.SAND), "砂の予定を消した");
         for (int i = 0; i < 9 * 20; i++) lab.tick(server);
+        check(bar.getPlayers().contains(standing) && bar.getProgress() == .2f, "防衛中は参加者へ2秒分の目盛りを表示");
         check(victoryWins(lab) == winsBefore && frameCount(level, null) == LabLayout.FRAME_VOLUME, "10秒たつまでは勝ちにしない");
-        for (int i = 0; i < 2 * 20 + 10; i++) lab.tick(server);
-        check(victoryWins(lab) == winsBefore + 1, "10秒あまりで勝ち");
+        for (int i = 0; i < 20; i++) lab.tick(server);
+        check(victoryWins(lab) == winsBefore, "満杯の確認から199 tick ではまだ勝たない");
+        lab.tick(server);
+        check(victoryWins(lab) == winsBefore + 1, "満杯の確認からちょうど200 tick で勝つ");
+        for (int i = 0; i < 5; i++) lab.tick(server);
+        check(bar.getProgress() == 0 && bar.getName().getString().contains("あと 2704 マス")
+                && bar.getColor() == net.minecraft.world.BossEvent.BossBarColor.BLUE, "勝利後の消去は妨害として表示しない");
         check(frameCount(level, Blocks.AIR) == LabLayout.FRAME_VOLUME, "勝ったら枠の中を全部消す");
         check(rockets(level) - rocketsBefore >= 5, "花火を5発以上上げる: " + (rockets(level) - rocketsBefore));
         check(standing.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING) && standing.fallDistance == 0, "枠の上の人は、消す前にゆっくり落ちる効果がかかる");
         check(level.getBlockTicks().hasScheduledTick(sand, Blocks.SAND), "枠の上の砂は、下が空いたことを知って落ちる");
         level.setBlock(sand, Blocks.AIR.defaultBlockState(), 18);
         connect(server, standing, false);
+        lab.logout(standing);
+        check(bar.getPlayers().isEmpty(), "切断時はバーを外す");
+        connect(server, standing, true);
+        for (int i = 0; i < 10; i++) lab.tick(server);
+        check(bar.getPlayers().isEmpty(), "再参加時に自動再表示しない");
+        dispatcher.execute("umetate gauge on", standingSource);
         // 2. 埋めて3秒後に1マスを空気にすると止まり、15秒進めても残りは消えない。
         fillFrame(level, (x, y, z) -> Blocks.GOLD_BLOCK.defaultBlockState());
         for (int i = 0; i < 3 * 20; i++) lab.tick(server);
@@ -493,6 +587,45 @@ public final class LabIntegrationProbe {
         check(dispatcher.execute("umetate otasuke", server.createCommandSourceStack()) > 0, "otasuke受付");
         for (int i = 0; i < 15 * 20; i++) lab.tick(server);
         check(victoryWins(lab) == winsBefore + 1 && frameCount(level, Blocks.GOLD_BLOCK) == LabLayout.FRAME_VOLUME / 2, "下の8段だけでは勝ちにならない");
+        check(bar.getProgress() == .5f && bar.getName().getString().contains("1352/2704"), "お助けで半分まで進む");
+        check(dispatcher.execute("umetate mofumofu", server.createCommandSourceStack()) > 0, "もふもふ受付");
+        for (int i = 0; i < 5; i++) lab.tick(server);
+        check(bar.getProgress() == 0 && bar.getName().getString().contains("−1352 マス"), "もふもふの影響をマス数で表示");
+        // ちょいもふは、満杯からでも挽回できる大きさ。最上段の1か所だけを羊毛にする。
+        var console = server.createCommandSourceStack();
+        var calls = jp.douma.displaymod.api.DisplayApi.CALLS;
+        calls.clear();
+        fillFrame(level, (x, y, z) -> Blocks.DIAMOND_BLOCK.defaultBlockState());
+        for (int i = 0; i < 190; i++) lab.tick(server);
+        check(counter.secondsLeft() == 1 && counter.counting(), "防衛は残り1秒");
+        check(dispatcher.execute("umetate choimofu 1 A", console) == 9, "ちょいもふは満杯なら9マス");
+        lab.tick(server);
+        check(!counter.counting() && bar.getName().getString().contains("あと 9 マス"), "防衛を止め、取り返す量を表示");
+        check(calls.size() == 1 && "ちょいもふ".equals(calls.get(0).get("title")), "ちょいもふの表示は1回");
+        check(frameCount(level, Blocks.DIAMOND_BLOCK) == LabLayout.FRAME_VOLUME - 9, "下の段は無傷");
+        IntSummaryStatistics xs = new IntSummaryStatistics(), zs = new IntSummaryStatistics();
+        for (BlockPos cell : BlockPos.betweenClosed(-6, 64, -6, 6, 64, 6)) {
+            if (!level.getBlockState(cell).is(net.minecraft.tags.BlockTags.WOOL)) continue;
+            xs.accept(cell.getX());
+            zs.accept(cell.getZ());
+            level.setBlock(cell, Blocks.GOLD_BLOCK.defaultBlockState(), 18);
+        }
+        check(xs.getCount() == 9 && xs.getMax() - xs.getMin() == 2 && zs.getMax() - zs.getMin() == 2, "最上段の3×3だけ");
+        lab.tick(server);
+        check(counter.counting() && counter.secondsLeft() == 10, "9マスを取り返した同じ tick に10秒から再開");
+        connect(server, standing, false);
+        lab.logout(standing);
+        fillFrame(level, (x, y, z) -> Blocks.AIR.defaultBlockState());
+        BlockPos corner = new BlockPos(6, 53, -6);
+        level.setBlock(corner, Blocks.GOLD_BLOCK.defaultBlockState(), 18);
+        level.setBlock(corner.west(), Blocks.STONE.defaultBlockState(), 18);
+        level.setBlock(corner.below(), Blocks.DIAMOND_BLOCK.defaultBlockState(), 18);
+        check(dispatcher.execute("umetate choimofu", console) == 1 && level.getBlockState(corner).is(net.minecraft.tags.BlockTags.WOOL)
+                && level.getBlockState(corner.below()).is(Blocks.DIAMOND_BLOCK) && level.getBlockState(corner.west()).is(Blocks.STONE),
+                "端の1マスも狙える。下の段とほかの素材は変えない");
+        check(dispatcher.execute("umetate choimofu", console) == 1 && dispatcher.execute("umetate choimofu", console) == 0,
+                "残った下の段を変え、金もダイヤもなければ0件");
+        for (int i = 0; i < 5; i++) lab.tick(server);
         // 5. 数えているあいだに /umetate reset で止まり、勝ちにならない（3階は2階の原本どおりに戻る）。
         //    残り約0.5秒で reset する。守りが無ければ、復元の読み取り中（約44 tick）に勝ちに届く（最後のレビュー 軽い10）。
         fillFrame(level, (x, y, z) -> Blocks.DIAMOND_BLOCK.defaultBlockState());
@@ -546,7 +679,7 @@ public final class LabIntegrationProbe {
         return ((jp.streamtorearn.stackinggame.lab.LabVictoryService) field(lab, "victory")).wins();
     }
 
-    // ギフトの表示（埋め立て PR1 の Task 2）。そうてんもんさんのイベントは1回目が始まったときに1回だけ、研究室の5つは動いたときに出す。
+    // ギフトの表示（埋め立て PR1 の Task 2）。そうてんもんさんのイベントは1回目が始まったときに1回だけ、研究室の6つは動いたときに出す。
     // 送った人の名前が無い（手で打った）ときは出さない。DisplayMOD は検証用の偽物（jp.douma.displaymod.api.DisplayApi）。
     private void checkDisplayOnStart(MinecraftServer server, StackingRuntime runtime) throws Exception {
         var calls = jp.douma.displaymod.api.DisplayApi.CALLS;
@@ -572,7 +705,7 @@ public final class LabIntegrationProbe {
             check(calls.size() == 1, "送った人の名前が無ければ出さない: " + calls);
             check(dispatcher.execute("umetate otasuke 1 Bob", console) > 0, "otasuke受付");
             check(calls.size() == 2 && "お助け".equals(calls.get(1).get("title")) && "Bob".equals(calls.get(1).get("listenerName"))
-                    && Integer.valueOf(1).equals(calls.get(1).get("count")), "研究室の5つは動いたときに出す: " + calls);
+                    && Integer.valueOf(1).equals(calls.get(1).get("count")), "研究室の6つは動いたときに出す: " + calls);
             // 名前に " があっても、そのまま渡る（最後のレビュー 軽い10）。
             check(dispatcher.execute("umetate mofumofu 1 a\"b c", console) > 0, "mofumofu受付");
             check(calls.size() == 3 && "a\"b c".equals(calls.get(2).get("listenerName")), "名前の \" もそのまま: " + calls);

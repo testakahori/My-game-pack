@@ -49,7 +49,7 @@ public final class StackingRuntime {
 
     public final GameEventRegistry registry = new GameEventRegistry();
     public final EventManager events = new EventManager(this);
-    // 研究室の5つの順番待ち（埋め立て PR1 の最後のレビュー 重要4）。
+    // 研究室のコマンドの順番待ち（埋め立て PR1 の最後のレビュー 重要4）。
     public final jp.streamtorearn.stackinggame.lab.LabActionLanes labLanes = new jp.streamtorearn.stackinggame.lab.LabActionLanes();
     public final BridgeGameApiIntegration bridgeApi = new BridgeGameApiIntegration();
 
@@ -86,7 +86,7 @@ public final class StackingRuntime {
         stackBlocks.beforeEntityTick();
     }
 
-    /** 研究室の5つの順番待ちのうち、いま起こす分を起こす。 */
+    /** 研究室のコマンドの順番待ちのうち、いま起こす分を起こす。 */
     public void tickLabActions(MinecraftServer server, long tick) {
         for (var run : labLanes.due(tick, lab.blocksEvents(), lab.idle())) {
             jp.streamtorearn.stackinggame.command.UmetateCommand.runQueued(server, this, run);
@@ -121,6 +121,12 @@ public final class StackingRuntime {
         // prevents cross-round requestId conflicts and keeps status/diagnostics bounded by the round.
         events.clearLedger();
         bridgeApi.rotateSession();
+    }
+
+    /** 地獄への移動と帰還は同じラウンド。セッションと受け付け済みのギフトを維持する。 */
+    public void changeFloor(MinecraftServer server) {
+        stamps.clear();
+        events.changeFloor(server);
     }
 
     public void stopping(MinecraftServer server) {
